@@ -148,29 +148,59 @@ else:
         'stage_days':timing(a),'skill_gaps':skills(a),
         'withdrawals':a[a.Application_Status=='Withdrawn'].groupby(['Outcome_Stage','Outcome_Reason']).size().reset_index(name='Count')}
     evidence=json.loads(pd.Series({key:json.loads(val.to_json(orient='records',double_precision=2)) if isinstance(val,pd.DataFrame) else val for key,val in evidence.items()}).to_json())
-    with st.expander('Preview aggregate evidence sent to OpenAI'):
+    model='gemini-3.1-flash-lite'
+    channels=compare(a,'Source').sort_values('Hire rate',ascending=False)
+    with st.expander('Review channel performance',expanded=topic=='Recruitment channels'):
+        st.dataframe(channels[['Source','Applied','Joined','Hire rate','Cost per hire','Accepted / offers','Days to hire']].round(2),
+                     hide_index=True,width='stretch')
+        st.caption('Hire rate and offer acceptance are percentages. Costs are in INR.')
+    with st.expander('Preview aggregate evidence sent to Gemini'):
         st.json(evidence,expanded=False)
-    key=os.getenv('OPENAI_API_KEY') or st.text_input('OpenAI API key',type='password',help='Used for this session. Never include your key in a submission.')
-    model=os.getenv('OPENAI_MODEL','gpt-4.1-mini')
-    st.caption(f'OpenAI · {model} · API usage may incur charges. Clicking Generate sends the topic, question and aggregate evidence. Keep personal information out of the question.')
-    if not key: st.info('Add an API key to enable live generation. All analytics and planning tools work offline after installation.')
+    st.caption('Google Gemini 3.1 Flash-Lite · Check your Google AI Studio quota. Paid projects may incur charges. Generate sends your question, topic and aggregate evidence to Google. Use synthetic data only.')
+    key=st.text_input('Gemini API key',type='password',help='Use only your own trusted deployment. Clear this field after use.').strip()
+    if not key:
+        st.info('Enter your Google AI Studio key for live advice. The local summary below is available without a key.')
+    elif key.startswith('sk-') or not key.isascii() or not key.isprintable() or ' ' in key:
+        st.warning('Use a Google AI Studio key without spaces.')
+        key=''
     sig=json.dumps([evidence,topic,q,model],sort_keys=True)
     if st.button('Generate advice',type='primary',disabled=not key):
         st.session_state.pop('memo',None)
         try:
-            with st.spinner('Generating recommendations…'):
-                answer=consult(key.strip(),model,topics[1:] if topic==topics[0] else topic,q,evidence)
+            with st.spinner('Generating recommendations with Gemini…'):
+                answer=consult(key,model,topics[1:] if topic==topics[0] else topic,q,evidence)
             st.session_state.memo=(sig,answer)
         except requests.HTTPError as ex:
-            st.error('OpenAI returned HTTP '+str(ex.response.status_code)+'. Check credentials, model access and API quota.')
-        except (requests.RequestException,ValueError,KeyError,TypeError):
-            st.error('No complete response received. Check the connection or try a narrower question.')
+            status=ex.response.status_code
+            hint={400:'Check your Gemini key, project eligibility and request format.',
+                  401:'Check your Google AI Studio API key.',
+                  403:'Check Gemini API access and key restrictions in your Google project.',
+                  404:'This model is unavailable for your project. Check model access in AI Studio.',
+                  429:'Rate or quota limit reached. Check usage in Google AI Studio and wait for the limit to reset.'}
+            st.error(f'Gemini HTTP {status} · '+hint.get(status,'Service unavailable. Try again later.'))
+        except requests.RequestException:
+            st.error('Connection to Gemini failed or timed out. Try again later.')
+        except (ValueError,KeyError,TypeError,AttributeError,IndexError):
+            st.error('No complete Gemini answer received. Try a shorter, process-focused question.')
     if st.session_state.get('memo',(None,))[0]==sig:
-        st.subheader('AI draft for HR review')
+        st.subheader('Gemini draft for HR review')
         st.caption('Verify figures and proposed actions. Do not use this draft to evaluate individuals.')
         answer=st.session_state.memo[1]
         st.text(answer)
-        st.download_button('Download memo',answer,'HR_memo.md')
+        st.download_button('Download memo',f'# TalentIQ | {topic}\n\nGemini draft · {model} · {len(a)} applications\n\n'+answer,'HR_memo.md')
+    st.subheader('Local summary · rule-based')
+    st.caption('Calculated from the current filters. This section is independent of Gemini and does not answer free-text questions.')
+    summary=[f"{len(a):,} applications produced {k['Joined']} joins ({fmt(k['Hire rate'],'%')}). The remaining gap is {gap} positions.",
+        f"Average hiring time was {fmt(k['Days to hire'])} days with {money(k['Cost per hire'])} spent per join."]
+    eligible=channels.dropna(subset=['Cost per hire'])
+    if len(eligible):
+        b=eligible.sort_values('Cost per hire').iloc[0]
+        summary.append(f"{b.Source} had the lowest observed cost per hire at {money(b['Cost per hire'])} across {b.Joined} joins. Compare similar roles before reallocating funds.")
+    if evidence['withdrawals']:
+        w=max(evidence['withdrawals'],key=lambda x:x['Count'])
+        summary.append(f"Most frequent withdrawal reason within a stage — {w['Outcome_Reason']} ({w['Count']} at {w['Outcome_Stage']}).")
+    for item in summary: st.write(item)
+    st.download_button('Download local summary','TalentIQ | Rule-based summary (no AI)\n\n'+'\n\n'.join(summary),'Local_summary.txt')
 with st.expander('How to read these metrics'):
     st.write('Counts use application records. Screening, interview, offer, acceptance and joining require dated events. Each stage rate uses the preceding stage. Offer acceptance includes pending offers in the denominator.')
     st.write('Hiring conversion divides joins by applications. Cost per hire divides all application spend by joins. Time to hire averages calendar days from application to joining for joiners only. Open applications may still convert.')

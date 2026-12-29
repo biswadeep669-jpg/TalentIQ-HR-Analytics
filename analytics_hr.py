@@ -84,11 +84,17 @@ def consult(key,model,topic,question,evidence):
     For each requested area give a concrete action, owner, timing, success metric and fairness safeguard.
     For job descriptions draft an inclusive sample using only stated role requirements. For communication draft a ready-to-edit template.
     Mark any proposed targets as assumptions. Never infer unlisted skills are absent. Avoid raw HTML."""
-    res=requests.post('https://api.openai.com/v1/responses',headers={'Authorization':'Bearer '+key},
-        json={'model':model,'instructions':rules,'input':json.dumps([topic,question,evidence],ensure_ascii=False),
-              'store':False,'max_output_tokens':1800},timeout=(10,90))
+    payload={'systemInstruction':{'parts':[{'text':rules}]},
+        'contents':[{'role':'user','parts':[{'text':json.dumps(
+            dict(topic=topic,question=question,aggregate_evidence=evidence),ensure_ascii=False,allow_nan=False)}]}],
+        'generationConfig':{'maxOutputTokens':4096}}
+    res=requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
+        headers={'x-goog-api-key':key},json=payload,timeout=(10,90),allow_redirects=False)
     res.raise_for_status()
-    data=res.json()
-    msg='\n'.join(c['text'] for item in data.get('output',[]) for c in item.get('content',[]) if c.get('type')=='output_text')
-    if not msg or data.get('status')!='completed': raise ValueError('No complete response')
+    choices=res.json().get('candidates') or []
+    if not choices or choices[0].get('finishReason')!='STOP':
+        raise ValueError('Incomplete answer')
+    msg='\n'.join(p.get('text','') for p in choices[0]['content']['parts'] if not p.get('thought')).strip()
+    if not msg:
+        raise ValueError('Empty answer')
     return msg
