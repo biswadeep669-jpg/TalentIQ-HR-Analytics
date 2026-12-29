@@ -116,7 +116,7 @@ def consult(key,model,topic,question,evidence):
             return msg.strip(),data.get('model') or route,finish,attempt
         if attempt:
             raise NoAnswer('Both free routes returned no usable answer. Check the finish reason in OpenRouter Logs.')
-FREE=['google/gemma-4-31b-it:free','openrouter/free']
+FREE=['nvidia/nemotron-3-nano-omni-30b-a3b-reasoning:free','openrouter/free']
 class NoAnswer(Exception):
     pass
 
