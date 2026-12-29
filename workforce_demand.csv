@@ -1,0 +1,25 @@
+﻿Job_ID,Department,Job_Role,Hiring_Wave,Requisition_Open_Date,Required_Headcount,Target_Hiring_Date,Hiring_Priority,Approved_Budget,Reporting_Date
+J001,Human Resources,HR Executive,2026-H1,2026-01-01,12,2026-05-06,Medium,192000,2026-12-28
+J002,Human Resources,Talent Acquisition Specialist,2026-H1,2026-01-05,12,2026-05-10,Low,216000,2026-12-28
+J003,Marketing,Digital Marketing Executive,2026-H1,2026-01-10,12,2026-05-15,High,216000,2026-12-28
+J004,Marketing,Market Research Analyst,2026-H1,2026-01-08,14,2026-05-13,Medium,196000,2026-12-28
+J005,Sales,Sales Executive,2026-H1,2026-01-04,12,2026-05-09,High,240000,2026-12-28
+J006,Sales,Business Development Executive,2026-H1,2026-01-07,12,2026-05-12,High,216000,2026-12-28
+J007,Finance,Financial Analyst,2026-H1,2026-01-07,13,2026-05-12,Low,260000,2026-12-28
+J008,Finance,Accounts Executive,2026-H1,2026-01-09,12,2026-05-14,Low,288000,2026-12-28
+J009,Information Technology,Software Developer,2026-H1,2026-01-09,14,2026-05-14,High,280000,2026-12-28
+J010,Information Technology,Data Engineer,2026-H1,2026-01-11,13,2026-05-16,High,234000,2026-12-28
+J011,Business Analytics,Business Analyst,2026-H1,2026-01-03,14,2026-05-08,High,224000,2026-12-28
+J012,Business Analytics,Data Analyst,2026-H1,2026-01-05,14,2026-05-10,Low,196000,2026-12-28
+J013,Human Resources,HR Executive,2026-H2,2026-07-07,12,2026-12-09,High,192000,2026-12-28
+J014,Human Resources,Talent Acquisition Specialist,2026-H2,2026-07-08,13,2026-12-10,High,312000,2026-12-28
+J015,Marketing,Digital Marketing Executive,2026-H2,2026-07-02,14,2026-12-04,High,196000,2026-12-28
+J016,Marketing,Market Research Analyst,2026-H2,2026-07-08,12,2026-12-10,Medium,192000,2026-12-28
+J017,Sales,Sales Executive,2026-H2,2026-07-02,13,2026-12-04,High,182000,2026-12-28
+J018,Sales,Business Development Executive,2026-H2,2026-07-07,12,2026-12-09,High,240000,2026-12-28
+J019,Finance,Financial Analyst,2026-H2,2026-07-11,14,2026-12-13,Medium,336000,2026-12-28
+J020,Finance,Accounts Executive,2026-H2,2026-07-04,12,2026-12-06,Low,168000,2026-12-28
+J021,Information Technology,Software Developer,2026-H2,2026-07-06,12,2026-12-08,High,240000,2026-12-28
+J022,Information Technology,Data Engineer,2026-H2,2026-07-11,14,2026-12-13,High,196000,2026-12-28
+J023,Business Analytics,Business Analyst,2026-H2,2026-07-08,13,2026-12-10,Medium,208000,2026-12-28
+J024,Business Analytics,Data Analyst,2026-H2,2026-07-10,12,2026-12-12,Medium,168000,2026-12-28

@@ -1,0 +1,177 @@
+import os,json
+import streamlit as st
+import plotly.express as px
+import plotly.graph_objects as go
+from analytics_hr import load,kpi,compare,timing,plan,skills,scenario,consult,labels,rates,ratio,pd,requests
+
+st.set_page_config(page_title='TalentIQ | Recruitment',layout='wide')
+st.markdown("""<style>
+.block-container{padding-top:2.4rem;max-width:1480px}
+[data-testid=stMetric]{padding:14px 18px;border:1px solid #d9e5e9;border-top:3px solid #008775;border-radius:10px;background:#f8fbfb}
+[data-testid=stMetricValue]{font-weight:650;font-size:1.75rem}
+h1,h2,h3{letter-spacing:-.035em}
+</style>""",unsafe_allow_html=True)
+navy,teal,gold='#234562','#008575','#BB6426'
+def fmt(x,end=''):
+    return '—' if pd.isna(x) else f'{x:,.2f}'+end
+def money(x):
+    return '₹'+fmt(x) if pd.notna(x) else '—'
+def cards(items):
+    for col,(title,value) in zip(st.columns(len(items)),items):
+        col.metric(title,value)
+def chart(f,h=350):
+    f.update_layout(height=h,margin=dict(l=5,r=24,t=15,b=8),font=dict(color=navy,size=13),
+                    legend=dict(orientation='h',y=-.18),plot_bgcolor='white')
+    st.plotly_chart(f,width='stretch',theme=None,config={'displaylogo':False})
+def table(df,name):
+    st.dataframe(df.round(2),hide_index=True,width='stretch')
+    st.download_button('Download '+name+' · CSV',df.to_csv(index=False).encode('utf-8-sig'),name+'.csv','text/csv')
+def pick(label,series):
+    return st.selectbox(label,['All']+sorted(series.unique()))
+try:
+    raw,d=load()
+except (ValueError,KeyError,OSError) as exc:
+    st.error('Check the two project CSV files. '+str(exc))
+    st.stop()
+pages=['Overview','Funnel & delays','Compare hiring','Workforce planner','Skills gaps','AI consultant']
+with st.sidebar:
+    st.title('TalentIQ')
+    st.caption('RECRUITMENT INTELLIGENCE')
+    page=st.radio('Workspace',pages,label_visibility='collapsed')
+    st.divider()
+    st.markdown('**Reporting scope**')
+    for col,label in [('Hiring_Wave','Hiring wave'),('Department','Department'),('Job_Role','Job role')]:
+        sel=pick(label,d[col])
+        if sel!='All': d=d[d[col]==sel]
+    st.caption('All channels included in workforce targets. Use Compare hiring to explore individual sources.')
+    st.divider()
+    st.caption('Praxis Business School · Group 10  \nGenerative AI for Managers')
+a=raw[raw.Job_ID.isin(d.Job_ID)]
+t=plan(a,d)
+k=kpi(a)
+gap=int(t.Gap.sum())
+target=int(t.Required_Headcount.sum())
+balance=int(t.Balance.sum())
+g=t.groupby('Department',as_index=False)[['Required_Headcount','Joined','Gap','Active','Spend','Approved_Budget','On_time']].sum().sort_values('Gap',ascending=False)
+st.caption(f"SYNTHETIC DATA   /   {d.Reporting_Date.max():%d %b %Y}   /   {len(d)} requisitions   /   {len(a):,} applications")
+st.title(page)
+if page=='Overview':
+    cards([('Applications',f'{len(a):,}'),('Joined',k['Joined']),('Hiring conversion',fmt(k['Hire rate'],'%')),('Open positions',gap)])
+    cards([('Cost per hire',money(k['Cost per hire'])),('Mean days to hire',fmt(k['Days to hire'])),('Offer acceptance',fmt(k[rates[3]],'%')),('Demand filled',fmt(ratio(k['Joined'],target),'%'))])
+    left,right=st.columns(2)
+    with left:
+        st.subheader('Where applications progress')
+        chart(go.Figure(go.Funnel(y=labels,x=[k[l] for l in labels],textinfo='value+percent initial',marker_color=[navy,'#315c7b','#447b95','#248b94',teal,'#006253'])))
+    with right:
+        st.subheader('Hiring against demand')
+        chart(px.bar(g,y='Department',x=['Joined','Gap'],orientation='h',color_discrete_sequence=[teal,'#D7E3EC'],text_auto=True,labels={'value':'Positions','variable':''}).update_yaxes(autorange='reversed',title=''))
+    st.subheader('Management priorities')
+    best=compare(a,'Source').dropna(subset=['Cost per hire']).sort_values('Cost per hire')
+    if len(best):
+        b=best.iloc[0]
+        st.write(f"**Sourcing** · {b.Source} had the lowest observed cost per hire at {money(b['Cost per hire'])} across {b.Joined} joins. Compare similar roles before shifting spend.")
+    st.write(f"**Capacity** · {g.iloc[0].Department} has {g.iloc[0].Gap} unfilled positions. Review overdue requisitions with hiring managers before extending targets.")
+    st.write(f"**Retention through joining** · {k['Accepted']-k['Joined']} accepted offers have yet to produce a join. Check pending starts separately from withdrawals.")
+    st.subheader('Monthly activity')
+    z=pd.concat([a[e].dt.to_period('M').value_counts().rename(l) for e,l in zip(['Application_Date','Offer_Date','Joining_Date'],['Applied','Offered','Joined'])],axis=1).fillna(0).sort_index()
+    z.index=z.index.astype(str)
+    chart(px.line(z,markers=True,color_discrete_sequence=[navy,gold,teal],labels={'index':'Event month','value':'Events','variable':''}),290)
+    st.caption('Each event is counted in its own month. Applications and joins in a month may involve different people.')
+    table(pd.DataFrame([k]),'KPI summary')
+elif page=='Funnel & delays':
+    st.subheader('Stage conversion')
+    f=pd.DataFrame([{'Transition':r,'Base':k[x],'Reached':k[y],'Did not reach':k[x]-k[y],'Conversion %':k[r]} for r,x,y in zip(rates,labels,labels[1:])])
+    table(f,'Conversions')
+    st.write(f"Screened means a completed review. {k['Passed']} passed screening. Including {k['Pending offers']} pending offers gives {fmt(k[rates[3]],'%')} acceptance. Among decided offers it is {fmt(k['Decided acceptance'],'%')}.")
+    st.caption('Stage differences include pending cases, employer decisions and withdrawals. Only explicit withdrawals count as candidate exits.')
+    days=timing(a)
+    w=a[a.Application_Status=='Withdrawn'].groupby(['Outcome_Stage','Outcome_Reason']).size().reset_index(name='Withdrawals').sort_values('Withdrawals',ascending=False)
+    l,r=st.columns(2)
+    with l:
+        st.subheader('Average waiting time')
+        chart(px.bar(days,x='Mean',y='Stage',orientation='h',text_auto='.1f',color_discrete_sequence=[navy],labels={'Mean':'Calendar days','Stage':''}).update_yaxes(autorange='reversed'),290)
+        st.caption('Each interval includes only those reaching its end. P90 is the 90th percentile. Stage means do not add to time to hire.')
+        table(days,'Waiting times')
+    with r:
+        st.subheader('Candidate withdrawals')
+        if len(w):
+            chart(px.bar(w,x='Outcome_Stage',y='Withdrawals',color='Outcome_Stage',text_auto=True,color_discrete_sequence=[gold,navy,teal],labels={'Outcome_Stage':'Stage'}).update_layout(showlegend=False),290)
+            top=w.iloc[0]
+            st.write(f"Most frequent recorded reason at a single stage — {top.Outcome_Reason} ({top.Withdrawals} at {top.Outcome_Stage}).")
+        table(w,'Withdrawal reasons')
+    st.subheader('All application outcomes')
+    table(a.Application_Status.value_counts().rename_axis('Status').reset_index(name='Applications'),'Outcomes')
+elif page=='Compare hiring':
+    by=st.radio('Group by',['Source','Department','Job_Role'],horizontal=True)
+    src=pick('Limit to one channel',a.Source) if by!='Source' else 'All'
+    v=compare(a if src=='All' else a[a.Source==src],by)
+    m=st.selectbox('Compare metric',['Hire rate','Cost per hire','Days to hire','Joined','Applied','Spend']+rates)
+    v=v.sort_values(m,ascending=m in ['Cost per hire','Days to hire','Spend'],na_position='last')
+    st.caption('Rates are percentages. Spend and cost per hire are in INR. Blank means no eligible denominator. Small samples can make rankings unstable.')
+    chart(px.bar(v,y=by,x=m,orientation='h',text_auto='.2f',hover_data=['Applied','Joined'],color_discrete_sequence=[teal]).update_yaxes(autorange='reversed',title=''),max(290,42*len(v)))
+    table(v,'Performance by '+by)
+elif page=='Workforce planner':
+    cards([('Approved positions',target),('Joined by target',int(t.On_time.sum())),('Overdue vacancies',int(t.Overdue.sum())),('Remaining budget',money(balance))])
+    st.caption(f"{int(t.Late_apps.sum())} applications arrived after their requisition target date. Confirm revised deadlines. All joins count towards fill.")
+    table(g,'Department demand')
+    st.subheader('What will it take to close the gap?')
+    cap=int(t[['Gap','Active']].min(axis=1).sum())
+    l,r,s=st.columns(3)
+    with l: existing=st.number_input('Expected joins from active cases',0,cap,0,key='pipeline'+str(cap)) if cap else 0
+    with r: rate=st.number_input('Future hire rate (%)',0.01,100.,max(.01,k['Hire rate']),format='%.4f',step=.5,key='rate'+str(len(a))+str(k['Joined']))
+    with s: cost=st.number_input('Future cost per hire (₹)',0.,value=k['Cost per hire'] or 0.,step=500.,key='cost'+str(k['Spend']))
+    rows=[]
+    for label,n,p,c in [('Historical pace',0,k['Hire rate'],k['Cost per hire']),('Your plan',existing,rate,cost),('Lower conversion',existing,rate*.8,cost*1.1),('Higher conversion',existing,min(100,rate*1.2),cost*.9)]:
+        if c is not None: rows.append({'Scenario':label,**scenario(gap,n,p,c,balance)})
+    st.write('Each scenario assumes no incremental cost for existing cases. New applications round up. Sensitivity cases change your rate by ±20% and cost in the opposite direction by 10%. These are planning assumptions.')
+    scenarios=pd.DataFrame(rows)
+    if (scenarios['Budget left']<0).any(): st.warning('At least one scenario exceeds the remaining budget. Review negative balances.')
+    table(scenarios,'Hiring scenarios')
+    st.caption('Calculations use full precision. This pooled estimate assumes a consistent role mix. Filter by role to assess feasibility for a specific vacancy.')
+    st.subheader('Requisition tracker')
+    table(t.sort_values('Gap',ascending=False),'Requisitions')
+elif page=='Skills gaps':
+    sk=skills(a)
+    st.write(f"{a.Skills_Available.isna().sum()} records with unknown skills excluded. A gap indicates a required skill missing from a profile. Verify proficiency before changing requirements.")
+    st.caption('Use the department or role filter to narrow the comparison. A single application can contribute multiple skills.')
+    chart(px.bar(sk.head(12),y='Skill',x='Unlisted',text_auto=True,orientation='h',hover_data=['Required','Gap %'],color_discrete_sequence=[navy]).update_yaxes(autorange='reversed'),420)
+    table(sk,'Skill coverage')
+else:
+    st.write('Generate a management brief from the current reporting scope. Review the evidence before sending.')
+    topics=['All five areas','Recruitment channels','Job descriptions','Candidate communication','Interview process','Recruitment timelines']
+    topic=st.selectbox('Consultation',topics)
+    q=st.text_area('Optional management question',placeholder='How could we reduce interview withdrawals over the next 30 days?',max_chars=800)
+    evidence={'snapshot':str(d.Reporting_Date.max().date()),'wave':d.Hiring_Wave.unique().tolist(),
+        'metrics':k,'percent_fields':rates+['Hire rate','Decided acceptance'],'currency':'INR',
+        'sources':compare(a,'Source'),'department_demand':g,'role_metrics':compare(a,'Job_Role'),
+        'job_requirements':a[['Job_Role','Required_Skills']].drop_duplicates(),
+        'stage_days':timing(a),'skill_gaps':skills(a),
+        'withdrawals':a[a.Application_Status=='Withdrawn'].groupby(['Outcome_Stage','Outcome_Reason']).size().reset_index(name='Count')}
+    evidence=json.loads(pd.Series({key:json.loads(val.to_json(orient='records',double_precision=2)) if isinstance(val,pd.DataFrame) else val for key,val in evidence.items()}).to_json())
+    with st.expander('Preview aggregate evidence sent to OpenAI'):
+        st.json(evidence,expanded=False)
+    key=os.getenv('OPENAI_API_KEY') or st.text_input('OpenAI API key',type='password',help='Used for this session. Never include your key in a submission.')
+    model=os.getenv('OPENAI_MODEL','gpt-4.1-mini')
+    st.caption(f'OpenAI · {model} · API usage may incur charges. Clicking Generate sends the topic, question and aggregate evidence. Keep personal information out of the question.')
+    if not key: st.info('Add an API key to enable live generation. All analytics and planning tools work offline after installation.')
+    sig=json.dumps([evidence,topic,q,model],sort_keys=True)
+    if st.button('Generate advice',type='primary',disabled=not key):
+        st.session_state.pop('memo',None)
+        try:
+            with st.spinner('Generating recommendations…'):
+                answer=consult(key.strip(),model,topics[1:] if topic==topics[0] else topic,q,evidence)
+            st.session_state.memo=(sig,answer)
+        except requests.HTTPError as ex:
+            st.error('OpenAI returned HTTP '+str(ex.response.status_code)+'. Check credentials, model access and API quota.')
+        except (requests.RequestException,ValueError,KeyError,TypeError):
+            st.error('No complete response received. Check the connection or try a narrower question.')
+    if st.session_state.get('memo',(None,))[0]==sig:
+        st.subheader('AI draft for HR review')
+        st.caption('Verify figures and proposed actions. Do not use this draft to evaluate individuals.')
+        answer=st.session_state.memo[1]
+        st.text(answer)
+        st.download_button('Download memo',answer,'HR_memo.md')
+with st.expander('How to read these metrics'):
+    st.write('Counts use application records. Screening, interview, offer, acceptance and joining require dated events. Each stage rate uses the preceding stage. Offer acceptance includes pending offers in the denominator.')
+    st.write('Hiring conversion divides joins by applications. Cost per hire divides all application spend by joins. Time to hire averages calendar days from application to joining for joiners only. Open applications may still convert.')
+    st.write('Workforce demand sums approved headcount once per Job_ID. Each gap excludes overfills in other jobs. On-time joins include the target date. Comparisons describe synthetic cohorts and cannot establish causes or demographic fairness.')
