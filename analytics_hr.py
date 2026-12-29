@@ -84,21 +84,77 @@ def consult(key,model,topic,question,evidence):
     For each requested area give a concrete action, owner, timing, success metric and fairness safeguard.
     For job descriptions draft an inclusive sample using only stated role requirements. For communication draft a ready-to-edit template.
     Mark any proposed targets as assumptions. Never infer unlisted skills are absent. Avoid raw HTML."""
-    if model!='openrouter/free':
-        raise ValueError('Only the free router is enabled')
+    if model not in FREE:
+        raise ValueError('Only free routes allowed')
     content=json.dumps(dict(topic=topic,question=question,aggregate_evidence=evidence),
                        ensure_ascii=False,allow_nan=False)
-    res=requests.post('https://openrouter.ai/api/v1/chat/completions',
-        headers={'Authorization':'Bearer '+key},
-        json={'model':model,'messages':[{'role':'system','content':rules},
-              {'role':'user','content':content}],'max_tokens':2600},
-        timeout=(10,100),allow_redirects=False)
-    res.raise_for_status()
-    data=res.json()
-    if data.get('error'):
-        raise ValueError('No response')
-    choice=data['choices'][0]
-    msg=choice['message']['content']
-    if choice.get('finish_reason')!='stop' or not isinstance(msg,str) or not msg.strip():
-        raise ValueError('Incomplete response')
-    return msg.strip(),data.get('model') or model
+    routes=[model,FREE[1-FREE.index(model)]]
+    for attempt,route in enumerate(routes):
+        payload={'model':route,'messages':[{'role':'system','content':rules},
+               {'role':'user','content':content}],'max_tokens':6144,'stream':False,
+               'reasoning':{'effort':'minimal','exclude':True}}
+        res=send(key,'chat/completions',payload)
+        if res.status_code in (404,502,503) and not attempt:
+            continue
+        res.raise_for_status()
+        data=decode(res)
+        error=data.get('error')
+        if error:
+            code=str(error.get('code',''))
+            if code in ('404','502','503') and not attempt:
+                continue
+            if code.isdigit() and 400<=int(code)<=599:
+                res.status_code=int(code)
+                raise requests.HTTPError(response=res)
+            raise NoAnswer('The provider returned an error inside its response. Select the other free route.')
+        choice=(data.get('choices') or [{}])[0]
+        finish=choice.get('finish_reason')
+        msg=(choice.get('message') or {}).get('content')
+        if finish in ('content_filter','error'):
+            raise NoAnswer('Generation was blocked or interrupted. Review the question and OpenRouter logs.')
+        if isinstance(msg,str) and msg.strip() and finish in ('length','stop'):
+            return msg.strip(),data.get('model') or route,finish,attempt
+        if attempt:
+            raise NoAnswer('Both free routes returned no usable answer. Check the finish reason in OpenRouter Logs.')
+FREE=['google/gemma-4-31b-it:free','openrouter/free']
+class NoAnswer(Exception):
+    pass
+
+def send(key,path,payload=None):
+    url='https://openrouter.ai/api/v1/'+path
+    for headers in ({'Authorization':'Bearer '+key},{'x-api-key':key}):
+        opts=dict(headers=headers,allow_redirects=False,timeout=(8,150 if payload else 15))
+        r=requests.get(url,**opts) if payload is None else requests.post(url,json=payload,**opts)
+        if r.status_code!=401:
+            break
+        try:
+            reason=r.json()['error']['message'].lower().strip().rstrip('.')
+        except (ValueError,KeyError,TypeError,AttributeError):
+            break
+        if reason not in ('no cookie auth credentials found','missing authentication header','no api key in the authorization header'):
+            break
+    return r
+
+def decode(r):
+    if not r.headers.get('Content-Type','').startswith('text/event-stream') and not r.content.lstrip().startswith(b'data:'):
+        return r.json()
+    chunks=[]
+    served=finish=None
+    for line in r.content.decode('utf-8').splitlines():
+        if not line.startswith('data:'):
+            continue
+        raw=line[5:].strip()
+        if not raw or raw=='[DONE]':
+            continue
+        item=json.loads(raw)
+        if item.get('error'):
+            return item
+        served=item.get('model') or served
+        for part in item.get('choices') or []:
+            if part.get('index',0)!=0:
+                continue
+            text=(part.get('delta') or {}).get('content')
+            if isinstance(text,str):
+                chunks.append(text)
+            finish=part.get('finish_reason') or finish
+    return dict(model=served,choices=[dict(finish_reason=finish,message={'content':''.join(chunks)})])

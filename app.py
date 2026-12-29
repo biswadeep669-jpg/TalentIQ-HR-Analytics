@@ -2,7 +2,7 @@ import os,json
 import streamlit as st
 import plotly.express as px
 import plotly.graph_objects as go
-from analytics_hr import load,kpi,compare,timing,plan,skills,scenario,consult,labels,rates,ratio,pd,requests
+from analytics_hr import FREE,send,NoAnswer,load,kpi,compare,timing,plan,skills,scenario,consult,labels,rates,ratio,pd,requests
 
 st.set_page_config(page_title='TalentIQ | Recruitment',layout='wide')
 st.markdown("""<style>
@@ -148,7 +148,8 @@ else:
         'stage_days':timing(a),'skill_gaps':skills(a),
         'withdrawals':a[a.Application_Status=='Withdrawn'].groupby(['Outcome_Stage','Outcome_Reason']).size().reset_index(name='Count')}
     evidence=json.loads(pd.Series({key:json.loads(val.to_json(orient='records',double_precision=2)) if isinstance(val,pd.DataFrame) else val for key,val in evidence.items()}).to_json())
-    model='openrouter/free'
+    model=st.selectbox('Free model',FREE)
+    st.caption('If a route is unavailable or returns empty text, TalentIQ may try the other free route once. This can use one more free request.')
     channels=compare(a,'Source').sort_values('Hire rate',ascending=False)
     with st.expander('Review channel performance',expanded=topic=='Recruitment channels'):
         st.dataframe(channels[['Source','Applied','Joined','Hire rate','Cost per hire','Accepted / offers','Days to hire']].round(2),
@@ -158,27 +159,68 @@ else:
         st.json(evidence,expanded=False)
     st.caption('OpenRouter · Free models only · Availability and model selection can vary. Generate sends your question, topic and aggregate evidence to OpenRouter and a model provider. Use synthetic data only.')
     key=st.text_input('OpenRouter API key',type='password',help='Use only your own trusted deployment. Clear this field after use.').strip()
+    import re
+    def report_failure(response,stage):
+        status=response.status_code
+        try:
+            error=response.json().get('error',{})
+            reason=error.get('message','').strip().lower().rstrip('.')
+        except (ValueError,AttributeError,TypeError):
+            reason=''
+        # Only show known categories. Never echo provider payloads, headers or keys.
+        auth={
+            'api key expired':'Key expired. Create a new standard API key.',
+            'invalid api key':'Invalid key. Check whether it was disabled or deleted. Copy the full original secret or create a new standard key.',
+            'user not found':'Key or user not recognised. Check for a disabled key or a management key. Use a standard API key for inference.',
+            'malformed authentication credential':'Malformed credential. Paste the original key without formatting.',
+            'no api key in the authorization header':'Empty authentication header. Check the deployment and local environment.',
+            'missing authentication header':'Missing or malformed authentication header. Compare the same app on your laptop.',
+            'no cookie auth credentials found':'No credential reached OpenRouter. Compare the same app on your laptop. Do not paste cookies.'}
+        hints={400:'Request rejected. Check model and input.',
+               401:auth.get(reason,'Authentication rejected. Verify an active standard key. If the key check passes, check inference permissions.'),
+               402:'Credit or spending limit. Check your account and key limits. No paid fallback was attempted.',
+               403:'Access denied. Check key permissions, budgets and provider restrictions.',
+               404:'No matching endpoint. Check model availability and privacy settings.',
+               429:'Rate or quota limit. Check the reset time in OpenRouter.',
+               503:'No available provider. Try again later.'}
+        st.error(f'{stage} · HTTP {status} · '+hints.get(status,'OpenRouter request failed. Try again later.'))
     if not key:
-        st.info('Enter your OpenRouter key for live advice. The local summary below is available without a key.')
-    elif not key.startswith('sk-or-') or not key.isascii() or not key.isprintable() or ' ' in key:
-        st.warning('Paste a complete OpenRouter key starting with sk-or- without spaces.')
+        st.info('Paste your standard OpenRouter key. The local summary works without one.')
+    elif not re.fullmatch(r'sk-or-v1-[0-9a-f]{64}',key):
+        st.warning('Key format mismatch. Paste the original 73-character key beginning sk-or-v1- without quotes, spaces or Bearer. A masked preview cannot be used.')
         key=''
+    st.caption('Test key checks authentication with OpenRouter only. It sends no HR data and makes no model call.')
+    if st.button('Test key',disabled=not key):
+        st.session_state.pop('memo',None)
+        try:
+            r=send(key,'key')
+            if r.status_code!=200:
+                report_failure(r,'Key check')
+            else:
+                meta=r.json()['data']
+                if not isinstance(meta,dict) or not meta:
+                    raise ValueError()
+                st.success('Key accepted by OpenRouter. Click Generate advice to test free-model access.')
+                if meta.get('limit')==0:
+                    st.caption('The spending cap is $0. Leave it in place for this free-model test.')
+                quota=meta.get('free_model_daily_requests') or {}
+                if isinstance(quota,dict) and isinstance(quota.get('remaining'),int):
+                    st.caption(f"Free requests remaining today as reported by OpenRouter — {quota['remaining']}")
+        except requests.RequestException:
+            st.error('OpenRouter key check could not connect. Retry once the network is available.')
+        except (KeyError,ValueError,AttributeError,TypeError):
+            st.error('Unexpected response to key check. No model request was sent.')
     sig=json.dumps([evidence,topic,q,model],sort_keys=True)
     if st.button('Generate advice',type='primary',disabled=not key):
         st.session_state.pop('memo',None)
         try:
             with st.spinner('Generating recommendations with OpenRouter…'):
-                answer,served=consult(key,model,topics[1:] if topic==topics[0] else topic,q,evidence)
-            st.session_state.memo=(sig,answer,served)
+                answer,served,finish,retried=consult(key,model,topics[1:] if topic==topics[0] else topic,q,evidence)
+            st.session_state.memo=(sig,answer,served,finish,retried)
+        except NoAnswer as ex:
+            st.warning(str(ex))
         except requests.HTTPError as ex:
-            status=ex.response.status_code
-            hint={400:'Check your OpenRouter key, project eligibility and request format.',
-                  401:'Check your OpenRouter API key.',
-                  403:'Check OpenRouter API access and key restrictions in your OpenRouter settings.',
-                  402:'Check your OpenRouter account balance and limits. Paid fallback is disabled.',
-                  404:'No matching free provider. Check OpenRouter model availability and privacy settings.',
-                  429:'Rate or quota limit reached. Check usage in OpenRouter and wait for the limit to reset.'}
-            st.error(f'OpenRouter HTTP {status} · '+hint.get(status,'Service unavailable. Try again later.'))
+            report_failure(ex.response,'Advice request')
         except requests.RequestException:
             st.error('Connection to OpenRouter failed or timed out. Try again later.')
         except (ValueError,KeyError,TypeError,AttributeError,IndexError):
@@ -186,7 +228,11 @@ else:
     if st.session_state.get('memo',(None,))[0]==sig:
         st.subheader('OpenRouter draft for HR review')
         st.caption('Verify figures and proposed actions. Do not use this draft to evaluate individuals.')
-        answer,served=st.session_state.memo[1:]
+        answer,served,finish,retried=st.session_state.memo[1:]
+        if retried: st.caption('The second free route supplied this response.')
+        if finish=='length':
+            st.warning('Partial draft. The model reached its output limit. Request a shorter answer or choose the other model.')
+            answer='[INCOMPLETE DRAFT] '+answer
         st.caption('Model reported by OpenRouter')
         st.text(served)
         st.text(answer)
