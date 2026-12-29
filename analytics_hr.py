@@ -84,17 +84,21 @@ def consult(key,model,topic,question,evidence):
     For each requested area give a concrete action, owner, timing, success metric and fairness safeguard.
     For job descriptions draft an inclusive sample using only stated role requirements. For communication draft a ready-to-edit template.
     Mark any proposed targets as assumptions. Never infer unlisted skills are absent. Avoid raw HTML."""
-    payload={'systemInstruction':{'parts':[{'text':rules}]},
-        'contents':[{'role':'user','parts':[{'text':json.dumps(
-            dict(topic=topic,question=question,aggregate_evidence=evidence),ensure_ascii=False,allow_nan=False)}]}],
-        'generationConfig':{'maxOutputTokens':4096}}
-    res=requests.post(f'https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent',
-        headers={'x-goog-api-key':key},json=payload,timeout=(10,90),allow_redirects=False)
+    if model!='openrouter/free':
+        raise ValueError('Only the free router is enabled')
+    content=json.dumps(dict(topic=topic,question=question,aggregate_evidence=evidence),
+                       ensure_ascii=False,allow_nan=False)
+    res=requests.post('https://openrouter.ai/api/v1/chat/completions',
+        headers={'Authorization':'Bearer '+key},
+        json={'model':model,'messages':[{'role':'system','content':rules},
+              {'role':'user','content':content}],'max_tokens':2600},
+        timeout=(10,100),allow_redirects=False)
     res.raise_for_status()
-    choices=res.json().get('candidates') or []
-    if not choices or choices[0].get('finishReason')!='STOP':
-        raise ValueError('Incomplete answer')
-    msg='\n'.join(p.get('text','') for p in choices[0]['content']['parts'] if not p.get('thought')).strip()
-    if not msg:
-        raise ValueError('Empty answer')
-    return msg
+    data=res.json()
+    if data.get('error'):
+        raise ValueError('No response')
+    choice=data['choices'][0]
+    msg=choice['message']['content']
+    if choice.get('finish_reason')!='stop' or not isinstance(msg,str) or not msg.strip():
+        raise ValueError('Incomplete response')
+    return msg.strip(),data.get('model') or model
