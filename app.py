@@ -19,10 +19,45 @@ def money(x):
 def cards(items):
     for col,(title,value) in zip(st.columns(len(items)),items):
         col.metric(title,value)
-def chart(f,h=350):
-    f.update_layout(height=h,margin=dict(l=5,r=24,t=15,b=8),font=dict(color=navy,size=13),
-                    legend=dict(orientation='h',y=-.18),plot_bgcolor='white')
-    st.plotly_chart(f,width='stretch',theme=None,config={'displaylogo':False})
+def chart(f,h=350,*,axis='',unit='',monthly=False):
+    """Reserve space for labels even when Streamlit resizes a chart column."""
+    import textwrap
+    trace=f.data[0] if len(f.data) else None
+    funnel=trace is not None and trace.type=='funnel'
+    horizontal=funnel or (trace is not None and trace.type=='bar' and trace.orientation=='h')
+    margin=68
+    if horizontal:
+        names=list(dict.fromkeys(str(name) for tr in f.data for name in tr.y))
+        lines=[textwrap.wrap(name,16,break_long_words=False) for name in names]
+        margin=max(80,16+8*max((len(line) for parts in lines for line in parts),default=8))
+        f.update_yaxes(type='category',tickmode='array',tickvals=names,
+                       ticktext=['<br>'.join(parts) for parts in lines],title_text='')
+        h=max(h,108+sum(max(45,19*len(parts)+10) for parts in lines))
+    f.update_layout(template='plotly_white',height=max(h,365),
+        margin=dict(l=margin,r=30,t=62,b=85,autoexpand=True),
+        font=dict(color=navy,size=14),paper_bgcolor='white',plot_bgcolor='white',
+        legend=dict(orientation='h',x=0,xanchor='left',y=1.04,yanchor='bottom',font_size=13))
+    style=dict(automargin=True,showticklabels=True,tickfont=dict(size=13,color=navy),
+        title_standoff=12,title_font=dict(size=14,color=navy),gridcolor='#DCE6ED',
+        tickcolor='#849AAF',ticks='outside',ticklen=4)
+    f.update_yaxes(**style)
+    f.update_xaxes(**style)
+    if funnel:
+        # Funnel widths are centred, so show counts and percentages directly.
+        f.update_xaxes(visible=False)
+        f.update_traces(textposition='auto',textfont_size=13)
+    elif monthly:
+        f.update_xaxes(type='date',title_text='Event month',tickformat='%b<br>%Y',
+                       tickangle=0,nticks=6)
+        f.update_yaxes(title_text='Event count',rangemode='tozero',tickformat=',d')
+    elif horizontal:
+        f.update_xaxes(title_text=axis,rangemode='tozero',nticks=5,
+                       tickformat=',.0f' if unit=='INR' else None,
+                       ticksuffix='%' if unit=='%' else '')
+    else:
+        f.update_xaxes(type='category',tickangle=-25,title_text='Withdrawal stage')
+        f.update_yaxes(title_text='Withdrawals',rangemode='tozero')
+    st.plotly_chart(f,width='stretch',theme=None,config={'displaylogo':False,'responsive':True})
 def table(df,name):
     st.dataframe(df.round(2),hide_index=True,width='stretch')
     st.download_button('Download '+name+' · CSV',df.to_csv(index=False).encode('utf-8-sig'),name+'.csv','text/csv')
@@ -64,7 +99,7 @@ if page=='Overview':
         chart(go.Figure(go.Funnel(y=labels,x=[k[l] for l in labels],textinfo='value+percent initial',marker_color=[navy,'#315c7b','#447b95','#248b94',teal,'#006253'])))
     with right:
         st.subheader('Hiring against demand')
-        chart(px.bar(g,y='Department',x=['Joined','Gap'],orientation='h',color_discrete_sequence=[teal,'#D7E3EC'],text_auto=True,labels={'value':'Positions','variable':''}).update_yaxes(autorange='reversed',title=''))
+        chart(px.bar(g,y='Department',x=['Joined','Gap'],orientation='h',color_discrete_sequence=[teal,'#D7E3EC'],text_auto=True,labels={'value':'Positions','variable':''}).update_yaxes(autorange='reversed',title=''),axis='Positions')
     st.subheader('Management priorities')
     best=compare(a,'Source').dropna(subset=['Cost per hire']).sort_values('Cost per hire')
     if len(best):
@@ -75,7 +110,7 @@ if page=='Overview':
     st.subheader('Monthly activity')
     z=pd.concat([a[e].dt.to_period('M').value_counts().rename(l) for e,l in zip(['Application_Date','Offer_Date','Joining_Date'],['Applied','Offered','Joined'])],axis=1).fillna(0).sort_index()
     z.index=z.index.astype(str)
-    chart(px.line(z,markers=True,color_discrete_sequence=[navy,gold,teal],labels={'index':'Event month','value':'Events','variable':''}),290)
+    chart(px.line(z,markers=True,color_discrete_sequence=[navy,gold,teal],labels={'index':'Event month','value':'Events','variable':''}),360,monthly=True)
     st.caption('Each event is counted in its own month. Applications and joins in a month may involve different people.')
     table(pd.DataFrame([k]),'KPI summary')
 elif page=='Funnel & delays':
@@ -89,13 +124,13 @@ elif page=='Funnel & delays':
     l,r=st.columns(2)
     with l:
         st.subheader('Average waiting time')
-        chart(px.bar(days,x='Mean',y='Stage',orientation='h',text_auto='.1f',color_discrete_sequence=[navy],labels={'Mean':'Calendar days','Stage':''}).update_yaxes(autorange='reversed'),290)
+        chart(px.bar(days,x='Mean',y='Stage',orientation='h',text_auto='.1f',color_discrete_sequence=[navy],labels={'Mean':'Calendar days','Stage':''}).update_yaxes(autorange='reversed'),350,axis='Mean wait (days)')
         st.caption('Each interval includes only those reaching its end. P90 is the 90th percentile. Stage means do not add to time to hire.')
         table(days,'Waiting times')
     with r:
         st.subheader('Candidate withdrawals')
         if len(w):
-            chart(px.bar(w,x='Outcome_Stage',y='Withdrawals',color='Outcome_Stage',text_auto=True,color_discrete_sequence=[gold,navy,teal],labels={'Outcome_Stage':'Stage'}).update_layout(showlegend=False),290)
+            chart(px.bar(w.groupby('Outcome_Stage',as_index=False).Withdrawals.sum(),x='Outcome_Stage',y='Withdrawals',color='Outcome_Stage',text_auto=True,color_discrete_sequence=[gold,navy,teal],labels={'Outcome_Stage':'Stage'}).update_layout(showlegend=False),290)
             top=w.iloc[0]
             st.write(f"Most frequent recorded reason at a single stage — {top.Outcome_Reason} ({top.Withdrawals} at {top.Outcome_Stage}).")
         table(w,'Withdrawal reasons')
@@ -108,7 +143,9 @@ elif page=='Compare hiring':
     m=st.selectbox('Compare metric',['Hire rate','Cost per hire','Days to hire','Joined','Applied','Spend']+rates)
     v=v.sort_values(m,ascending=m in ['Cost per hire','Days to hire','Spend'],na_position='last')
     st.caption('Rates are percentages. Spend and cost per hire are in INR. Blank means no eligible denominator. Small samples can make rankings unstable.')
-    chart(px.bar(v,y=by,x=m,orientation='h',text_auto='.2f',hover_data=['Applied','Joined'],color_discrete_sequence=[teal]).update_yaxes(autorange='reversed',title=''),max(290,42*len(v)))
+    unit='%' if m in rates+['Hire rate'] else 'INR' if m in ['Spend','Cost per hire'] else ''
+    axis=m+(' ('+unit+')' if unit else '')
+    chart(px.bar(v,y=by,x=m,orientation='h',text_auto=',d' if m in ['Applied','Joined'] else ',.2f',hover_data=['Applied','Joined'],color_discrete_sequence=[teal]).update_yaxes(autorange='reversed',title=''),max(350,42*len(v)),axis=axis,unit=unit)
     table(v,'Performance by '+by)
 elif page=='Workforce planner':
     cards([('Approved positions',target),('Joined by target',int(t.On_time.sum())),('Overdue vacancies',int(t.Overdue.sum())),('Remaining budget',money(balance))])
@@ -134,7 +171,7 @@ elif page=='Skills gaps':
     sk=skills(a)
     st.write(f"{a.Skills_Available.isna().sum()} records with unknown skills excluded. A gap indicates a required skill missing from a profile. Verify proficiency before changing requirements.")
     st.caption('Use the department or role filter to narrow the comparison. A single application can contribute multiple skills.')
-    chart(px.bar(sk.head(12),y='Skill',x='Unlisted',text_auto=True,orientation='h',hover_data=['Required','Gap %'],color_discrete_sequence=[navy]).update_yaxes(autorange='reversed'),420)
+    chart(px.bar(sk.head(12),y='Skill',x='Unlisted',text_auto=True,orientation='h',hover_data=['Required','Gap %'],color_discrete_sequence=[navy]).update_yaxes(autorange='reversed'),420,axis='Applications missing the skill')
     table(sk,'Skill coverage')
 else:
     st.write('Generate a management brief from the current reporting scope. Review the evidence before sending.')
